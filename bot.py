@@ -9,7 +9,8 @@ from google import genai
 
 # Ключи берутся из защищённых секретов GitHub
 TG_BOT_TOKEN = os.environ["TG_BOT_TOKEN"]
-TG_CHAT_ID = os.environ["TG_CHAT_ID"]
+# Поддерживаем несколько чатов/каналов через запятую
+TG_CHAT_IDS = [chat.strip() for chat in os.environ["TG_CHAT_ID"].split(",") if chat.strip()]
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 
 API_URL = "https://www.srbvoz.rs/wp-json/wp/v2/info_post?per_page=10"
@@ -34,7 +35,6 @@ def load_seen():
 
 
 def save_seen(seen_set):
-    # Храним только последние 200 ID, чтобы файл не разрастался
     recent_ids = sorted(list(seen_set))[-200:]
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump(recent_ids, f, ensure_ascii=False, indent=2)
@@ -119,14 +119,19 @@ def translate_and_shorten(serbian_text: str) -> str:
 
 def send_to_telegram(text: str):
     url = f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage"
-    data = {
-        "chat_id": TG_CHAT_ID,
-        "text": text,
-        "parse_mode": "HTML",
-        "disable_web_page_preview": True
-    }
-    resp = requests.post(url, json=data, timeout=15)
-    resp.raise_for_status()
+    for chat_id in TG_CHAT_IDS:
+        try:
+            data = {
+                "chat_id": chat_id,
+                "text": text,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True
+            }
+            resp = requests.post(url, json=data, timeout=15)
+            resp.raise_for_status()
+            print(f"Успешно отправлено в {chat_id}")
+        except Exception as e:
+            print(f"Ошибка отправки в {chat_id}: {e}")
 
 
 def main():
@@ -152,7 +157,7 @@ def main():
             send_to_telegram(message)
             seen.add(item["id"])
             save_seen(seen)
-            print(f"Отправлено (ID {item['id']}): {short_text}")
+            print(f"Обработано (ID {item['id']}): {short_text}")
             time.sleep(2)
 
 
