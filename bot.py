@@ -16,7 +16,7 @@ SITE_URL = "https://w3.srbvoz.rs/redvoznje"
 STATE_FILE = "seen_news.json"
 
 START_HOUR = 7             # Начало отправки: 07:00
-END_HOUR = 20              # Конец отправки: 20:00
+END_HOUR = 19              # Конец отправки: 20:00
 REQUEST_DELAY = 5          # Пауза 5 секунд при задержке ответа сервера
 MAX_RETRIES = 3
 TIMEZONE = ZoneInfo("Europe/Belgrade")
