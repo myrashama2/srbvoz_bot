@@ -17,7 +17,7 @@ API_URL = "https://www.srbvoz.rs/wp-json/wp/v2/info_post?per_page=10"
 SITE_URL = "https://w3.srbvoz.rs/redvoznje"
 STATE_FILE = "seen_news.json"
 
-MAX_AGE_MINUTES = 20       # Запас 20 минут на случай задержек расписания GitHub
+MAX_AGE_MINUTES = 180       # Запас 180 минут на случай задержек расписания GitHub
 START_HOUR = 7             # Начало отправки: 07:00
 END_HOUR = 20              # Конец отправки: 20:00
 REQUEST_DELAY = 5          # Пауза 5 секунд при задержке ответа сервера
