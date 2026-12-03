@@ -1,15 +1,13 @@
 import os
 import json
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 from zoneinfo import ZoneInfo
 import requests
 from bs4 import BeautifulSoup
 from google import genai
 
-# Ключи берутся из защищённых секретов GitHub
 TG_BOT_TOKEN = os.environ["TG_BOT_TOKEN"]
-# Поддерживаем несколько чатов/каналов через запятую
 TG_CHAT_IDS = [chat.strip() for chat in os.environ["TG_CHAT_ID"].split(",") if chat.strip()]
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 
@@ -17,7 +15,6 @@ API_URL = "https://www.srbvoz.rs/wp-json/wp/v2/info_post?per_page=10"
 SITE_URL = "https://w3.srbvoz.rs/redvoznje"
 STATE_FILE = "seen_news.json"
 
-MAX_AGE_MINUTES = 180       # Запас 180 минут на случай задержек расписания GitHub
 START_HOUR = 7             # Начало отправки: 07:00
 END_HOUR = 20              # Конец отправки: 20:00
 REQUEST_DELAY = 5          # Пауза 5 секунд при задержке ответа сервера
@@ -45,7 +42,7 @@ def clean_html(html_text: str) -> str:
     return soup.get_text(" ", strip=True)
 
 
-def get_fresh_news():
+def get_latest_news():
     headers = {"User-Agent": "Mozilla/5.0"}
     posts = []
 
@@ -66,26 +63,20 @@ def get_fresh_news():
         if attempt < MAX_RETRIES:
             time.sleep(REQUEST_DELAY)
 
-    now = datetime.now(TIMEZONE)
-    fresh_items = []
-
+    items = []
     for post in posts:
-        post_id = post["id"]
-        post_dt = datetime.fromisoformat(post["date"]).replace(tzinfo=TIMEZONE)
-        age = now - post_dt
+        title = clean_html(post["title"]["rendered"])
+        content = clean_html(post["content"]["rendered"])
+        link = post.get("link", SITE_URL)
+        items.append({
+            "id": post["id"],
+            "date": post["date"],
+            "text": f"{title}. {content}",
+            "link": link
+        })
 
-        if timedelta(seconds=0) <= age <= timedelta(minutes=MAX_AGE_MINUTES):
-            title = clean_html(post["title"]["rendered"])
-            content = clean_html(post["content"]["rendered"])
-            link = post.get("link", SITE_URL)
-            fresh_items.append({
-                "id": post_id,
-                "date": post["date"],
-                "text": f"{title}. {content}",
-                "link": link
-            })
-
-    return list(reversed(fresh_items))
+    # Возвращаем от старых к новым
+    return list(reversed(items))
 
 
 def translate_and_shorten(serbian_text: str) -> str:
@@ -100,12 +91,6 @@ def translate_and_shorten(serbian_text: str) -> str:
 - Если поезд задерживается / опаздывает -> начинай строго с: ⏳ ОПОЗДАНИЕ:
 - Если вместо поезда пустили автобус -> начинай строго с: 🚌 ЗАМЕНА:
 - Если изменился маршрут, расписание, остановки или восстановили движение -> начинай строго с: ⚠️ ИЗМЕНЕНИЕ:
-
-Примеры идеальных ответов:
-"❌ ОТМЕНА: поезд 8010 из Овчи в Батайницу (08:10)."
-"⏳ ОПОЗДАНИЕ: поезд 2904 из Ниша в Земун (15:40) задерживается примерно на 60 минут."
-"🚌 ЗАМЕНА: вместо поездов 2760 и 2762 из Заечара в Майданпек организован автобус."
-"⚠️ ИЗМЕНЕНИЕ: движение поездов на участке Словец – Дивци восстановлено."
 
 Текст новости:
 {serbian_text}
@@ -129,7 +114,7 @@ def send_to_telegram(text: str):
             }
             resp = requests.post(url, json=data, timeout=15)
             resp.raise_for_status()
-            print(f"Успешно отправлено в {chat_id}")
+            print(f"Отправлено в {chat_id}")
         except Exception as e:
             print(f"Ошибка отправки в {chat_id}: {e}")
 
@@ -143,22 +128,22 @@ def main():
         return
 
     seen = load_seen()
-    news_list = get_fresh_news()
-    print(f"Найдено свежих новостей за последние {MAX_AGE_MINUTES} мин: {len(news_list)}")
+    news_list = get_latest_news()
+    new_items = [item for item in news_list if item["id"] not in seen]
+    print(f"Всего получено: {len(news_list)}, из них новых: {len(new_items)}")
 
-    for item in news_list:
-        if item["id"] not in seen:
-            short_text = translate_and_shorten(item["text"])
-            message = (
-                f"🚆 <b>Srbijavoz</b>\n"
-                f"{short_text}\n\n"
-                f"<a href='{item['link']}'>Подробнее</a> | <a href='{SITE_URL}'>Расписание</a>"
-            )
-            send_to_telegram(message)
-            seen.add(item["id"])
-            save_seen(seen)
-            print(f"Обработано (ID {item['id']}): {short_text}")
-            time.sleep(2)
+    for item in new_items:
+        short_text = translate_and_shorten(item["text"])
+        message = (
+            f"🚆 <b>Srbijavoz</b>\n"
+            f"{short_text}\n\n"
+            f"<a href='{item['link']}'>Подробнее</a> | <a href='{SITE_URL}'>Расписание</a>"
+        )
+        send_to_telegram(message)
+        seen.add(item["id"])
+        save_seen(seen)
+        print(f"Обработано (ID {item['id']}): {short_text}")
+        time.sleep(2)
 
 
 if __name__ == "__main__":
