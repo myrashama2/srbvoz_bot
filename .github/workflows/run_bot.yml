@@ -27,6 +27,8 @@ jobs:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          VIBER_TOKEN: ${{ secrets.VIBER_TOKEN }}
+          VIBER_USER_ID: ${{ secrets.VIBER_USER_ID }}
         run: python bot.py
 
       - name: Сохраняем ID отправленных новостей

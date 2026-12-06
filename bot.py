@@ -11,12 +11,15 @@ TG_BOT_TOKEN = os.environ["TG_BOT_TOKEN"]
 TG_CHAT_IDS = [chat.strip() for chat in os.environ["TG_CHAT_ID"].split(",") if chat.strip()]
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 
+VIBER_TOKEN = os.environ.get("VIBER_TOKEN", "").strip()
+VIBER_USER_ID = os.environ.get("VIBER_USER_ID", "").strip()
+
 API_URL = "https://www.srbvoz.rs/wp-json/wp/v2/info_post?per_page=10"
 SITE_URL = "https://w3.srbvoz.rs/redvoznje"
 STATE_FILE = "seen_news.json"
 
-START_HOUR = 6            # Начало отправки: 07:00
-END_HOUR = 24              # Конец отправки: 20:00
+START_HOUR = 8             # Начало отправки: 08:00
+END_HOUR = 20              # Конец отправки: 19:00 (ночной режим)
 REQUEST_DELAY = 5          # Пауза 5 секунд при задержке ответа сервера
 MAX_RETRIES = 3
 TIMEZONE = ZoneInfo("Europe/Belgrade")
@@ -80,84 +83,37 @@ def get_latest_news():
 
 
 def format_post_date(iso_date: str) -> str:
-    # Преобразуем дату публикации из ISO-формата в ДД.ММ.ГГГГ
     try:
         return datetime.fromisoformat(iso_date).strftime("%d.%m.%Y")
     except (TypeError, ValueError):
         return datetime.now(TIMEZONE).strftime("%d.%m.%Y")
 
 
-def translate_and_shorten(serbian_text: str, fallback_date: str = "") -> str:
+def translate_and_shorten(serbian_text: str, fallback_date: str = "") -> dict:
     date_hint = fallback_date or datetime.now(TIMEZONE).strftime("%d.%m.%Y")
-    prompt = f"""
-Ты — транспортный информатор для пассажиров поездов в Сербии (Srbijavoz).
-Переведи новость с сербского на русский и убери канцелярит («Srbijavoz obaveštava...», «Zahvaljujemo se...»).
-Никаких приветствий и лишних слов.
+    prompt = f"""Summarize this Srbijavoz train alert into concise Russian ("ru") and Serbian Latin ("sr") texts. Strip boilerplate ("Srbijavoz obaveštava...", "Zahvaljujemo se..."). No HTML tags.
 
-СТРОГАЯ СТРУКТУРА СООБЩЕНИЯ (3 БЛОКА ПО ПОРЯДКУ):
-1) Первая строка — ТОЛЬКО событие и дата в скобках в формате (ДД.ММ.ГГГГ), без двоеточия и без какого-либо текста после скобки.
-2) Далее — список ВСЕХ поездов из новости (каждый с новой строки через «- »).
-3) В самом конце, ПОСЛЕ списка поездов — краткое описание новости в 1 предложение (причина, система BG:VOZ, участок отмены/замены или суть изменения).
+STRICT 3-BLOCK STRUCTURE FOR BOTH LANGUAGES:
+1) Line 1: ONLY status tag + event date in DD.MM.YYYY (or DD.MM.YYYY–DD.MM.YYYY; fallback: {date_hint}). NO colon, NO extra text on Line 1:
+   - Cancelled (full/partial): "❌ ОТМЕНА (DD.MM.YYYY)" / "❌ OTKAZANO (DD.MM.YYYY)"
+   - Delayed: "⏳ ОПОЗДАНИЕ (DD.MM.YYYY)" / "⏳ KAŠNJENJE (DD.MM.YYYY)"
+   - Bus replacement: "🚌 ЗАМЕНА (DD.MM.YYYY)" / "🚌 ZAMENA AUTOBUSOM (DD.MM.YYYY)"
+   - Other changes/restored traffic: "⚠️ ИЗМЕНЕНИЕ (DD.MM.YYYY)" / "⚠️ IZMENA (DD.MM.YYYY)"
+2) Train list: List EVERY mentioned train on its own line starting with "- " as: `- № <number> (<time>) <Origin> — <Destination>` (add brief route/delay note in brackets if applicable). Omit this block if no train numbers exist.
+3) Final line (AFTER train list): 1 short sentence summarizing the reason, BG:VOZ system, affected section, or change.
 
-Запрещено писать описание новости, причину отмены или вводные фразы в первой строке или перед списком поездов!
+Example output JSON:
+{{"ru": "❌ ОТМЕНА (06.12.2026)\\n- № 8323 (14:20) Ресник — Овча\\n- № 8320 (14:20) Овча — Ресник\\nПо техническим причинам отменены поезда системы BG:VOZ", "sr": "❌ OTKAZANO (06.12.2026)\\n- № 8323 (14:20) Resnik — Ovča\\n- № 8320 (14:20) Ovča — Resnik\\nIz tehničkih razloga otkazani su vozovi iz sistema BG:VOZ"}}
 
-ВАРИАНТЫ ПЕРВОЙ СТРОКИ (СТРОГО ОДИН):
-- Если поезда отменены полностью или на части маршрута -> ❌ ОТМЕНА (ДД.ММ.ГГГГ)
-- Если поезда задерживаются / опаздывают -> ⏳ ОПОЗДАНИЕ (ДД.ММ.ГГГГ)
-- Если вместо поездов пустили автобус -> 🚌 ЗАМЕНА (ДД.ММ.ГГГГ)
-- Если изменился маршрут, расписание, остановки или восстановили движение -> ⚠️ ИЗМЕНЕНИЕ (ДД.ММ.ГГГГ)
+News:
+{serbian_text}"""
 
-ПРАВИЛА ДЛЯ ДАТЫ:
-- Возьми дату события из текста новости и приведи к виду (ДД.ММ.ГГГГ), например (06.12.2026).
-- Если указан диапазон дат, напиши через тире, например (06.12.2026–08.12.2026).
-- Если дата в тексте не указана явно (например, написано «сегодня»), используй ({date_hint}).
-
-ГЛАВНОЕ ПРАВИЛО ПОЛНОТЫ (КРИТИЧНО):
-- Перечисли ВСЕ без исключения поезда, упомянутые в новости! Нельзя пропускать ни один номер поезда, направление или время отправления.
-- Для каждого поезда укажи: номер, время отправления в скобках, станции отправления и прибытия (если у разных поездов отличаются детали, например участок или время задержки, добавь их кратко в скобках).
-- Если в новости нет конкретных номеров поездов, пропусти список и выведи краткое описание сразу со второй строки.
-
-Примеры идеальных ответов:
-
-Пример 1 (отмена BG:VOZ):
-❌ ОТМЕНА (06.12.2026)
-- № 8323 (14:20) Ресник — Овча
-- № 8320 (14:20) Овча — Ресник
-По техническим причинам не пойдут поезда системы BG:VOZ
-
-Пример 2 (отмена одного поезда):
-❌ ОТМЕНА (06.12.2026)
-- № 8010 (08:10) Овча — Батайница
-Поезд отменён по техническим причинам
-
-Пример 3 (опоздание):
-⏳ ОПОЗДАНИЕ (06.12.2026)
-- № 540 (09:00) Белград Центр — Нови-Сад
-Ожидается задержка около 25 минут из-за технических неполадок
-
-Пример 4 (замена на автобус):
-🚌 ЗАМЕНА (06.12.2026)
-- № 2760, 2762 (06:20, 14:40) Заечар — Майданпек
-- № 2761, 2763 (09:25, 17:40) Майданпек — Заечар
-Из-за проблем на путях вместо поездов организован автобус на всём маршруте
-
-Пример 5 (изменение маршрута / расписания):
-⚠️ ИЗМЕНЕНИЕ (06.12.2026)
-- № 8025 (14:00) Батайница — Овча
-Из-за работ на инфраструктуре поезд следует только до станции Белград Центр
-
-Пример 6 (общая новость без номеров поездов):
-⚠️ ИЗМЕНЕНИЕ (06.12.2026)
-Восстановлено регулярное движение поездов на участке Белград Центр — Нови-Сад
-
-Текст новости:
-{serbian_text}
-"""
     res = client.models.generate_content(
         model="gemini-3.5-flash-lite",
         contents=prompt,
+        config={"response_mime_type": "application/json"},
     )
-    return res.text.strip()
+    return json.loads(res.text.strip())
 
 
 def send_to_telegram(text: str):
@@ -172,9 +128,32 @@ def send_to_telegram(text: str):
             }
             resp = requests.post(url, json=data, timeout=15)
             resp.raise_for_status()
-            print(f"Отправлено в {chat_id}")
+            print(f"Telegram: отправлено в {chat_id}")
         except Exception as e:
-            print(f"Ошибка отправки в {chat_id}: {e}")
+            print(f"Telegram ошибка ({chat_id}): {e}")
+
+
+def send_to_viber(text: str):
+    if not VIBER_TOKEN or not VIBER_USER_ID:
+        print("Viber: не заданы VIBER_TOKEN или VIBER_USER_ID, пропуск.")
+        return
+
+    url = "https://chatapi.viber.com/pa/post"
+    headers = {"X-Viber-Auth-Token": VIBER_TOKEN}
+    payload = {
+        "from": VIBER_USER_ID,
+        "type": "text",
+        "text": text
+    }
+    try:
+        resp = requests.post(url, json=payload, headers=headers, timeout=15)
+        res_json = resp.json()
+        if res_json.get("status") == 0:
+            print("Viber: пост успешно опубликован в канал")
+        else:
+            print(f"Viber ошибка API: {res_json}")
+    except Exception as e:
+        print(f"Viber ошибка запроса: {e}")
 
 
 def main():
@@ -192,15 +171,26 @@ def main():
 
     for item in new_items:
         post_date = format_post_date(item.get("date", ""))
-        short_text = translate_and_shorten(item["text"], fallback_date=post_date)
-        message = (
-            f"{short_text}\n\n"
+        summaries = translate_and_shorten(item["text"], fallback_date=post_date)
+        ru_text = summaries.get("ru", "")
+        sr_text = summaries.get("sr", "")
+
+        tg_message = (
+            f"{ru_text}\n\n"
             f"<a href='{item['link']}'>Подробнее</a> | <a href='{SITE_URL}'>Расписание</a>"
         )
-        send_to_telegram(message)
+        send_to_telegram(tg_message)
+
+        viber_message = (
+            f"{sr_text}\n\n"
+            f"Detaljnije: {item['link']}\n"
+            f"Red vožnje: {SITE_URL}"
+        )
+        send_to_viber(viber_message)
+
         seen.add(item["id"])
         save_seen(seen)
-        print(f"Обработано (ID {item['id']}): {short_text}")
+        print(f"Обработано (ID {item['id']})")
         time.sleep(2)
 
 
